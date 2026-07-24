@@ -122,7 +122,7 @@ final class SouhrnneHlaseniBuilder
         } else {
             $vetaD->setAttribute('mesic', (string) $month);
         }
-        $vetaD->setAttribute('shvies_forma', 'B'); // B = řádné
+        $vetaD->setAttribute('shvies_forma', 'R'); // R = řádné souhrnné hlášení
         $vetaD->setAttribute('dokument', 'SHV');
         $shv->appendChild($vetaD);
 
@@ -167,7 +167,6 @@ final class SouhrnneHlaseniBuilder
             $rowNum++;
             $v = $dom->createElement('VetaR');
             $v->setAttribute('c_rad', (string) $rowNum);
-            $v->setAttribute('k_storno', 'N'); // N = řádné, není to oprava
             // k_stat = kód státu pro DPH/VIES (Řecko má ISO "GR", ale DPH kód "EL").
             $v->setAttribute('k_stat', KontrolniHlaseniBuilder::khCountryCode($r['country_iso2']));
             $v->setAttribute('c_vat', $r['vat_id']);
@@ -218,6 +217,12 @@ final class SouhrnneHlaseniBuilder
             $code = $r['code'];
             if ($code === null || !isset(self::VAT_CODE_TO_SH_TYPE[$code])) continue;
             if (!$r['country_is_eu'] || $r['country_iso2'] === 'CZ' || $r['country_iso2'] === null) continue;
+            if (!empty($r['exchange_rate_missing'])) {
+                $document = (string) ($r['doc_number'] ?? ('#' . $r['invoice_id']));
+                throw new \RuntimeException(
+                    "Faktura {$document} je v měně {$r['currency']}, ale nemá uložený kurz vůči CZK."
+                );
+            }
 
             $vatId = $this->normalizeVatId((string) ($r['counterparty_dic'] ?? ''), (string) $r['country_iso2']);
             if ($vatId === '') continue; // bez DIČ nelze podat SH
@@ -247,21 +252,23 @@ final class SouhrnneHlaseniBuilder
         }, array_values($result));
     }
 
-    /**
-     * Normalize VAT ID — odstraní mezery + uppercase. Pokud nemá country prefix,
-     * přidá z `country_iso2`.
-     */
+    /** Normalize VAT ID for EPO c_vat — without the country prefix. */
     private function normalizeVatId(string $dic, string $countryIso2): string
     {
-        $dic = preg_replace('/\s+/', '', strtoupper(trim($dic))) ?? '';
+        $dic = preg_replace('/[\s.,-]+/', '', strtoupper(trim($dic))) ?? '';
         if ($dic === '') return '';
-        // Kód státu pro DPH/VIES (Řecko: ISO "GR" → DPH "EL").
-        $code = KontrolniHlaseniBuilder::khCountryCode($countryIso2);
-        // Pokud už začíná kódem země (2 písmena), ponech — jen GR převeď na EL.
-        if (preg_match('/^[A-Z]{2}/', $dic)) {
-            return str_starts_with($dic, 'GR') ? 'EL' . substr($dic, 2) : $dic;
+
+        $prefixes = array_unique([
+            KontrolniHlaseniBuilder::khCountryCode($countryIso2),
+            strtoupper($countryIso2),
+        ]);
+        foreach ($prefixes as $prefix) {
+            if ($prefix !== '' && str_starts_with($dic, $prefix)) {
+                return substr($dic, strlen($prefix));
+            }
         }
-        return $code . $dic;
+
+        return $dic;
     }
 
     /**

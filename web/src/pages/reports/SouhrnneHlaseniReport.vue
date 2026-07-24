@@ -56,13 +56,13 @@ const daysToDeadline = computed(() => {
   return Math.ceil((d.getTime() - today.getTime()) / (1000 * 60 * 60 * 24))
 })
 
-function shTypeLabel(t: string): string {
-  switch (t) {
-    case '0': return 'Dodání zboží do EU'
-    case '1': return 'Trojstranný obchod (prostředník)'
-    case '2': return 'Poskytnutí služby do EU'
-    case '3': return 'Přemístění zboží'
-    default:  return t
+function shTypeLabel(type: string): string {
+  switch (type) {
+    case '0': return t('reports.shv.type_goods')
+    case '1': return t('reports.shv.type_transfer')
+    case '2': return t('reports.shv.type_triangular')
+    case '3': return t('reports.shv.type_service')
+    default:  return type
   }
 }
 

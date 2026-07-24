@@ -301,7 +301,9 @@ final class VatLedgerService
      */
     private function normalize(array $r, string $source, array $map, float $bucket): array
     {
-        $rate = ($r['currency'] === 'CZK' || !$r['exchange_rate']) ? 1.0 : (float) $r['exchange_rate'];
+        $exchangeRateMissing = $r['currency'] !== 'CZK'
+            && ($r['exchange_rate'] === null || (float) $r['exchange_rate'] <= 0);
+        $rate = ($r['currency'] === 'CZK' || $exchangeRateMissing) ? 1.0 : (float) $r['exchange_rate'];
         $vatRate = (float) $r['vat_rate'];
         $baseRaw = (float) $r['base'];
         $vatRaw = (float) $r['vat'];
@@ -405,6 +407,7 @@ final class VatLedgerService
             'vat_deduction_none'    => $isDeductionNone,
             'vat_rate'              => $vatRate,
             'currency'              => (string) $r['currency'],
+            'exchange_rate_missing' => $exchangeRateMissing,
             'base_czk'              => $baseCzk,
             'vat_czk'               => $vatCzk,
             'deduction_base_czk'    => $deductionBaseCzk,

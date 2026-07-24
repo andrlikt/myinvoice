@@ -10,6 +10,7 @@ use MyInvoice\Repository\ClientRepository;
 use MyInvoice\Repository\ImportJobRepository;
 use MyInvoice\Repository\InvoiceRepository;
 use MyInvoice\Repository\PurchaseInvoiceRepository;
+use MyInvoice\Service\Currency\ExchangeRateApplier;
 use MyInvoice\Service\Invoice\InvoiceCalculator;
 use MyInvoice\Service\Invoice\PurchaseInvoiceCalculator;
 use MyInvoice\Service\Invoice\SnapshotBuilder;
@@ -52,6 +53,7 @@ final class FakturoidImportService
         private readonly Config $config,
         private readonly LoggerInterface $logger,
         private readonly PurchaseInvoiceCnbApplier $cnbApplier,
+        private readonly ExchangeRateApplier $issuedRateApplier,
         private readonly SnapshotBuilder $snapshots,
     ) {}
 
@@ -200,7 +202,24 @@ final class FakturoidImportService
                 'SELECT id FROM invoices WHERE supplier_id = ? AND fakturoid_id = ? LIMIT 1'
             );
             $stmt->execute([$supplierId, $fakturoidId]);
-            if ($stmt->fetchColumn() !== false) { $skipped++; continue; }
+            $existingInvoiceId = $stmt->fetchColumn();
+            if ($existingInvoiceId !== false) {
+                $importedRate = isset($inv['exchange_rate']) ? (float) $inv['exchange_rate'] : 0.0;
+                if ($importedRate > 0 && strtoupper((string) ($inv['currency'] ?? 'CZK')) !== 'CZK') {
+                    $rateDate = (string) (
+                        $inv['taxable_fulfillment_due']
+                        ?? $inv['issued_on']
+                        ?? date('Y-m-d')
+                    );
+                    $this->db->pdo()->prepare(
+                        'UPDATE invoices
+                            SET exchange_rate = ?, exchange_rate_date = ?
+                          WHERE id = ? AND exchange_rate IS NULL'
+                    )->execute([$importedRate, $rateDate, (int) $existingInvoiceId]);
+                }
+                $skipped++;
+                continue;
+            }
 
             if ($dryRun) { $created++; continue; }
 
@@ -250,6 +269,14 @@ final class FakturoidImportService
             'payment_method' => 'bank_transfer',
         ];
         $invoiceId = $this->invoices->createDraft($payload, $userId);
+
+        $taxDate = (string) ($payload['tax_date'] ?? $payload['issue_date']);
+        $importedRate = isset($i['exchange_rate']) ? (float) $i['exchange_rate'] : 0.0;
+        if ($importedRate > 0) {
+            $this->invoices->setExchangeRate($invoiceId, $importedRate, $taxDate);
+        } else {
+            $this->issuedRateApplier->applyToInvoice($invoiceId);
+        }
 
         $vatRates = $this->loadVatRateMap();
         $defaultVatRateId = $this->matchVatRateId($vatRates, 21.0) ?? $this->matchVatRateId($vatRates, 0.0) ?? 0;
